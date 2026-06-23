@@ -67,6 +67,7 @@ mod imp {
         pub library_stack: RefCell<Option<gtk::Stack>>,
         pub library_switcher_bar: RefCell<Option<adw::ViewSwitcherBar>>,
         pub library_header_switcher: RefCell<Option<adw::ViewSwitcher>>,
+        pub library_header: RefCell<Option<adw::HeaderBar>>,
         pub library_items: RefCell<Vec<LibraryItem>>,
         pub continue_items: RefCell<Vec<LibraryItem>>,
         pub library_sort_mode: Cell<LibrarySortMode>,
@@ -161,6 +162,7 @@ mod imp {
                 library_stack: RefCell::new(None),
                 library_switcher_bar: RefCell::new(None),
                 library_header_switcher: RefCell::new(None),
+                library_header: RefCell::new(None),
                 library_items: RefCell::new(Vec::new()),
                 continue_items: RefCell::new(Vec::new()),
                 library_sort_mode: Cell::new(LibrarySortMode::NewlyAdded),
@@ -595,14 +597,6 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             .cover-badge-done {
                 background-color: @success_color;
             }
-            .cover-progress-track {
-                background-color: alpha(black, 0.55);
-                min-height: 8px;
-            }
-            .cover-progress-fill {
-                background-color: @accent_color;
-                min-height: 8px;
-            }
             .player-close-btn {
                 background: alpha(@window_fg_color, 0.08);
                 color: @window_fg_color;
@@ -647,9 +641,6 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
                 min-height: 4px;
                 border-radius: 4px;
             }
-            .np-scale:hover trough {
-                min-height: 6px;
-            }
             .detail-play-btn {
                 min-width: 64px;
                 min-height: 64px;
@@ -657,10 +648,6 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             .seek-scale trough {
                 min-height: 4px;
                 border-radius: 4px;
-                transition: min-height 150ms ease;
-            }
-            .seek-scale:hover trough {
-                min-height: 8px;
             }
             .seek-scale slider {
                 opacity: 0;
@@ -772,10 +759,16 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
         if let Some(switcher_bar) = imp.library_switcher_bar.borrow().as_ref() {
             switcher_bar.set_reveal(compact);
         }
-        // Hide the wide header switcher when compact so it doesn't crowd the
-        // header buttons — the bottom switcher bar takes over instead.
-        if let Some(header_switcher) = imp.library_header_switcher.borrow().as_ref() {
-            header_switcher.set_visible(!compact);
+        // Swap the header's title widget instead of just hiding the switcher:
+        // hiding it leaves an empty title slot (no fallback page title shown).
+        // In compact mode use a plain WindowTitle; in wide mode use the
+        // ViewSwitcher.
+        if let Some(header) = imp.library_header.borrow().as_ref() {
+            if compact {
+                header.set_title_widget(Some(&adw::WindowTitle::new("Shelfily", "")));
+            } else if let Some(switcher) = imp.library_header_switcher.borrow().as_ref() {
+                header.set_title_widget(Some(switcher));
+            }
         }
 
         if let Some(top_box) = imp.detail_top_box.borrow().as_ref() {
@@ -2433,21 +2426,20 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             secs.abs()
         )));
 
-        let overlay = gtk::Overlay::new();
+        // Icon centered in the circle; "30" sits as a small caption right
+        // below it (no large gap, no top-anchored icon).
         let icon_img = gtk::Image::from_icon_name(icon);
-        icon_img.set_pixel_size(20);
-        icon_img.set_valign(gtk::Align::Start);
-        icon_img.set_margin_top(10);
-        overlay.set_child(Some(&icon_img));
-
+        icon_img.set_pixel_size(22);
         let label = gtk::Label::new(Some(&secs.abs().to_string()));
         label.add_css_class("np-skip-label");
-        label.set_halign(gtk::Align::Center);
-        label.set_valign(gtk::Align::End);
-        label.set_margin_bottom(8);
-        overlay.add_overlay(&label);
 
-        btn.set_child(Some(&overlay));
+        let stack = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        stack.set_halign(gtk::Align::Center);
+        stack.set_valign(gtk::Align::Center);
+        stack.append(&icon_img);
+        stack.append(&label);
+
+        btn.set_child(Some(&stack));
 
         let win = self.clone();
         btn.connect_clicked(move |_| win.seek_relative(secs));
@@ -3717,6 +3709,7 @@ the session may expire and require signing in again"
         *self.imp().library_stack.borrow_mut() = Some(library_stack);
         *self.imp().library_switcher_bar.borrow_mut() = Some(switcher_bar);
         *self.imp().library_header_switcher.borrow_mut() = Some(switcher);
+        *self.imp().library_header.borrow_mut() = Some(header.clone());
 
         toolbar_view.upcast()
     }

@@ -36,6 +36,17 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="2.1.1" date="2026-05-28">
+      <description>
+        <p>UI polish.</p>
+        <ul>
+          <li>Library header shows the page title in compact mode instead of an empty centre</li>
+          <li>Now Playing skip buttons rebalanced: icon centred with the "30" caption right beneath it</li>
+          <li>Seek bar no longer changes height when the pointer enters; only the handle fades in</li>
+          <li>Drop unused cover-progress CSS</li>
+        </ul>
+      </description>
+    </release>
     <release version="2.1.0" date="2026-05-28">
       <description>
         <p>UI polish and quality-of-life improvements.</p>
