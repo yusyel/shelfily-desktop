@@ -1,9 +1,13 @@
 application_id = 'io.github.yusyel.ShelfilyDesktop'
 
-# NOTE: the scalable app SVG is intentionally NOT installed. It relies on
-# <clipPath> + nested transforms that nanosvg-based renderers (e.g. the
-# fuzzel launcher) cannot draw, leaving the icon blank. The fixed-size PNGs
-# below (up to 512px) render correctly everywhere, including GNOME.
+# The scalable SVG uses plain geometry only (no clip paths, transforms or
+# gradients), so nanosvg-based renderers (e.g. the fuzzel launcher) draw it
+# correctly; install it alongside the fixed-size PNGs generated from it.
+scalable_dir = 'hicolor' / 'scalable' / 'apps'
+install_data(
+  scalable_dir / ('@0@.svg').format(application_id),
+  install_dir: get_option('datadir') / 'icons' / scalable_dir
+)
 
 symbolic_dir = 'hicolor' / 'symbolic' / 'apps'
 install_data(

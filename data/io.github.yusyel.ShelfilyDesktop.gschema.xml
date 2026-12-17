@@ -9,5 +9,10 @@
 			<default>''</default>
 			<summary>Default library ID</summary>
 		</key>
+		<key name="theme" type="s">
+			<default>'system'</default>
+			<summary>Color scheme</summary>
+			<description>Application color scheme: system, light or dark</description>
+		</key>
 	</schema>
 </schemalist>

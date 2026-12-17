@@ -202,6 +202,22 @@ impl ShelfilyDesktopApplication {
     }
 }
 
+fn has_gsettings_schema() -> bool {
+    gio::SettingsSchemaSource::default()
+        .and_then(|source| source.lookup("io.github.yusyel.ShelfilyDesktop", true))
+        .is_some()
+}
+
+fn app_settings() -> Option<gio::Settings> {
+    if has_gsettings_schema() {
+        Some(gio::Settings::new("io.github.yusyel.ShelfilyDesktop"))
+    } else {
+        None
+    }
+}
+
+// Legacy plain-file location, kept only as a migration source/fallback
+// for running uninstalled (cargo run) where no schema is available.
 fn theme_file_path() -> std::path::PathBuf {
     let mut path = glib::user_config_dir();
     path.push("shelfily-desktop");
@@ -210,6 +226,24 @@ fn theme_file_path() -> std::path::PathBuf {
 }
 
 fn load_theme() -> String {
+    if let Some(settings) = app_settings() {
+        let theme = settings.string("theme").to_string();
+        if matches!(theme.as_str(), "light" | "dark" | "system") {
+            // Migrate a legacy file preference on first read if the
+            // setting still holds its default.
+            if theme == "system" {
+                if let Ok(legacy) = std::fs::read_to_string(theme_file_path()) {
+                    let legacy = legacy.trim().to_string();
+                    if matches!(legacy.as_str(), "light" | "dark") {
+                        let _ = settings.set_string("theme", &legacy);
+                        return legacy;
+                    }
+                }
+            }
+            return theme;
+        }
+    }
+
     std::fs::read_to_string(theme_file_path())
         .map(|s| s.trim().to_string())
         .ok()
@@ -218,6 +252,11 @@ fn load_theme() -> String {
 }
 
 fn save_theme(theme: &str) {
+    if let Some(settings) = app_settings() {
+        let _ = settings.set_string("theme", theme);
+        return;
+    }
+
     let path = theme_file_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);

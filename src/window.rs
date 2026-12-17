@@ -51,6 +51,27 @@ pub enum LibrarySortMode {
     RecentlyPlayed,
 }
 
+impl LibrarySortMode {
+    fn key(self) -> &'static str {
+        match self {
+            LibrarySortMode::NewlyAdded => "newly-added",
+            LibrarySortMode::AuthorAsc => "author",
+            LibrarySortMode::TitleAsc => "title",
+            LibrarySortMode::RecentlyPlayed => "recently-played",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "newly-added" => Some(LibrarySortMode::NewlyAdded),
+            "author" => Some(LibrarySortMode::AuthorAsc),
+            "title" => Some(LibrarySortMode::TitleAsc),
+            "recently-played" => Some(LibrarySortMode::RecentlyPlayed),
+            _ => None,
+        }
+    }
+}
+
 mod imp {
     use super::*;
 
@@ -78,8 +99,8 @@ mod imp {
         pub detail_cover_image: RefCell<Option<gtk::Image>>,
         pub detail_play_btn: RefCell<Option<gtk::Button>>,
         pub detail_play_item_id: RefCell<Option<String>>,
-        pub chapter_indicators: RefCell<Vec<(f64, f64, gtk::Box, adw::ActionRow)>>,
-        pub np_chapter_indicators: RefCell<Vec<(f64, f64, gtk::Box, adw::ActionRow)>>,
+        pub chapter_indicators: RefCell<Vec<(f64, f64, gtk::Image, adw::ActionRow)>>,
+        pub np_chapter_indicators: RefCell<Vec<(f64, f64, gtk::Image, adw::ActionRow)>>,
         pub np_chapters_container: RefCell<Option<gtk::Box>>,
         pub detail_is_finished: Rc<Cell<bool>>,
         pub bookmarks: RefCell<Vec<Bookmark>>,
@@ -514,14 +535,14 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
         // Build the persistent bottom player bar
         self.build_player_bar();
 
-        // Main layout: stack on top (expanding), player bar pinned at bottom
-        let main_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        main_box.add_css_class("app-root");
+        // Main layout: ToolbarView with the player pinned as its bottom bar
+        // (standard GNOME pattern) instead of a floating custom card.
         imp.stack.set_vexpand(true);
-        main_box.append(&imp.stack);
-        main_box.append(&imp.player_bar);
+        let toolbar_view = adw::ToolbarView::new();
+        toolbar_view.set_content(Some(&imp.stack));
+        toolbar_view.add_bottom_bar(&imp.player_bar);
 
-        imp.toast_overlay.set_child(Some(&main_box));
+        imp.toast_overlay.set_child(Some(&toolbar_view));
         self.set_content(Some(&imp.toast_overlay));
         self.install_breakpoint();
         self.install_shortcuts();
@@ -555,21 +576,14 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             .shelfily-window { background: @window_bg_color; }
             .app-root { }
             .player-bar {
-                margin: 6px 12px 12px 12px;
-                border-radius: 18px;
-                padding: 8px 14px;
-                background: @card_bg_color;
-                border: 1px solid alpha(@borders, 0.5);
+                padding: 6px 12px;
+            }
+            .player-bar .player-play-btn {
+                min-width: 48px;
+                min-height: 48px;
             }
             .book-card {
                 padding: 8px;
-                border-radius: 14px;
-                background: @card_bg_color;
-                border: 1px solid alpha(@borders, 0.6);
-                transition: border-color 150ms ease;
-            }
-            .book-card:hover {
-                border-color: @accent_color;
             }
             .book-cover-frame { border-radius: 10px; }
             @keyframes skeleton-pulse {
@@ -583,8 +597,20 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             }
             .skeleton-cover { border-radius: 10px; }
             .skeleton-line { border-radius: 6px; margin-top: 4px; }
+            @media (prefers-reduced-motion: reduce) {
+                .skeleton { animation: none; }
+                .cover-play-btn { transition: none; }
+            }
             .cover-play-btn {
+                opacity: 0;
                 transition: opacity 200ms ease;
+            }
+            .book-card:hover .cover-play-btn,
+            .book-card:focus-within .cover-play-btn {
+                opacity: 1;
+            }
+            .cover-placeholder {
+                background-color: alpha(@window_fg_color, 0.08);
             }
             .cover-badge {
                 font-size: 0.72em;
@@ -598,20 +624,9 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
                 background-color: @success_color;
             }
             .player-close-btn {
-                background: alpha(@window_fg_color, 0.08);
-                color: @window_fg_color;
-                border: none;
                 min-width: 32px;
                 min-height: 32px;
                 padding: 0;
-                transition: background 150ms ease, color 150ms ease;
-            }
-            .player-close-btn:hover {
-                background: alpha(@destructive_color, 0.85);
-                color: white;
-            }
-            .player-close-btn:active {
-                background: @destructive_color;
             }
             .now-playing-bg {
                 background: @window_bg_color;
@@ -641,52 +656,39 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
                 min-height: 4px;
                 border-radius: 4px;
             }
+            .primary-play-btn {
+                min-width: 56px;
+                min-height: 56px;
+            }
             .detail-play-btn {
-                min-width: 64px;
-                min-height: 64px;
+                min-width: 56px;
+                min-height: 56px;
             }
             .seek-scale trough {
                 min-height: 4px;
                 border-radius: 4px;
             }
-            .seek-scale slider {
-                opacity: 0;
-                transition: opacity 150ms ease;
+            .chapter-status {
+                min-width: 16px;
             }
-            .seek-scale:hover slider {
-                opacity: 1;
+            .chapter-status.completed {
+                color: @success_color;
             }
-            .chapter-indicator {
-                min-width: 10px;
-                min-height: 10px;
-                border-radius: 999px;
-                background-color: alpha(@window_fg_color, 0.15);
+            .chapter-status.playing {
+                color: @accent_color;
             }
-            .chapter-indicator.completed {
-                background-color: @success_color;
-            }
-            .chapter-indicator.playing {
-                background-color: @accent_color;
-                box-shadow: 0 0 0 4px alpha(@accent_color, 0.25);
-            }
-            .chapter-indicator.unplayed {
-                background-color: transparent;
-                box-shadow: inset 0 0 0 1.5px alpha(@window_fg_color, 0.35);
+            .chapter-status.unplayed {
+                color: alpha(@window_fg_color, 0.35);
             }
             .chapter-row-playing {
-                background: transparent;
-                border-left: 3px solid alpha(@window_fg_color, 0.45);
-                transition: border-left-color 200ms ease, color 200ms ease;
+                background: alpha(@accent_color, 0.12);
             }
             .login-surface {
-                border-radius: 18px;
                 padding: 20px;
-                background: @card_bg_color;
-                border: 1px solid alpha(@borders, 0.5);
             }
-            .compact .player-bar { margin: 4px 6px 8px 6px; border-radius: 12px; padding: 6px 10px; }
-            .compact .book-card { padding: 6px; border-radius: 10px; }
-            .compact .login-surface { padding: 12px; border-radius: 14px; }
+            .compact .player-bar { padding: 4px 8px; }
+            .compact .book-card { padding: 6px; }
+            .compact .login-surface { padding: 12px; }
             ",
         );
         gtk::style_context_add_provider_for_display(
@@ -931,25 +933,26 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
         info_box.append(&imp.player_title);
         info_box.append(&imp.player_author);
 
+        // Cover + info as a real flat button (keyboard-focusable, announced
+        // to assistive tech) that opens the Now Playing page.
         let start_box = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         start_box.append(&imp.player_cover);
         start_box.append(&info_box);
-        start_box.set_cursor_from_name(Some("pointer"));
-        let gesture = gtk::GestureClick::new();
+        let start_btn = gtk::Button::new();
+        start_btn.add_css_class("flat");
+        start_btn.set_child(Some(&start_box));
+        start_btn.set_tooltip_text(Some("Open Now Playing"));
+        start_btn.update_property(&[gtk::accessible::Property::Label("Open Now Playing")]);
+        start_btn.set_valign(gtk::Align::Center);
         let win_np = self.clone();
-        gesture.connect_released(move |_, _, _, _| {
+        start_btn.connect_clicked(move |_| {
             win_np.open_now_playing();
         });
-        start_box.add_controller(gesture);
-        imp.player_bar.pack_start(&start_box);
+        imp.player_bar.pack_start(&start_btn);
 
-        // Center: controls + progress
-        let center_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        center_box.set_hexpand(true);
-
-        // Controls row
+        // Single-row transport controls; the seek slider expands beside them.
         let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        controls.set_halign(gtk::Align::Center);
+        controls.set_valign(gtk::Align::Center);
 
         let back_btn = gtk::Button::from_icon_name("media-skip-backward-symbolic");
         back_btn.add_css_class("flat");
@@ -962,9 +965,9 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
 
         imp.play_pause_btn.add_css_class("circular");
         imp.play_pause_btn.add_css_class("suggested-action");
-        imp.play_pause_btn.set_width_request(40);
-        imp.play_pause_btn.set_height_request(40);
+        imp.play_pause_btn.add_css_class("player-play-btn");
         imp.play_pause_btn.set_tooltip_text(Some("Play / Pause"));
+        imp.play_pause_btn.update_property(&[gtk::accessible::Property::Label("Play / Pause")]);
         let win = self.clone();
         imp.play_pause_btn.connect_clicked(move |_| {
             win.toggle_play_pause();
@@ -988,11 +991,12 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             win.add_bookmark_at_current_position();
         });
         controls.append(&bookmark_btn);
+        imp.player_bar.pack_start(&controls);
 
-        center_box.append(&controls);
-
-        // Progress row
+        // Expanding seek slider on the same row.
         let progress_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        progress_row.set_hexpand(true);
+        progress_row.set_valign(gtk::Align::Center);
         imp.position_label.add_css_class("caption");
         imp.position_label.add_css_class("dim-label");
         imp.position_label.set_width_chars(6);
@@ -1004,16 +1008,18 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
         progress_row.append(&imp.position_label);
         progress_row.append(&imp.position_scale);
         progress_row.append(&imp.duration_label);
-        center_box.append(&progress_row);
 
-        // Close button (stop playback and hide player bar)
-        // Added FIRST via pack_end so it lands on the far right of the bar.
-        let close_btn = gtk::Button::from_icon_name("window-close-symbolic");
+        // Stop button (stop playback and hide player bar). A stop glyph,
+        // not the window-close glyph, and no destructive-red hover: this
+        // does not close anything, and stopping playback is routine.
+        // Added via pack_end so it lands on the far right of the bar.
+        let close_btn = gtk::Button::from_icon_name("media-playback-stop-symbolic");
+        close_btn.add_css_class("flat");
         close_btn.add_css_class("circular");
         close_btn.add_css_class("player-close-btn");
-        close_btn.set_tooltip_text(Some("Close player"));
+        close_btn.set_tooltip_text(Some("Stop playback"));
+        close_btn.update_property(&[gtk::accessible::Property::Label("Stop playback")]);
         close_btn.set_valign(gtk::Align::Center);
-        close_btn.set_size_request(32, 32);
         let win = self.clone();
         close_btn.connect_clicked(move |_| {
             win.stop_playback();
@@ -1021,8 +1027,7 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             win.refresh_detail_play_button();
         });
         imp.player_bar.pack_end(&close_btn);
-
-        imp.player_bar.pack_end(&center_box);
+        imp.player_bar.pack_end(&progress_row);
 
         // Connect seek handler (user-only)
         let win = self.clone();
@@ -1078,7 +1083,7 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
     }
 
     fn style_chapter_rows(
-        rows: &[(f64, f64, gtk::Box, adw::ActionRow)],
+        rows: &[(f64, f64, gtk::Image, adw::ActionRow)],
         current_time: f64,
         force_finished: bool,
     ) {
@@ -1089,11 +1094,17 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             row.remove_css_class("chapter-row-playing");
             if force_finished || current_time >= *end {
                 indicator.add_css_class("completed");
+                indicator.set_icon_name(Some("object-select-symbolic"));
+                indicator.update_property(&[gtk::accessible::Property::Label("Finished")]);
             } else if current_time >= *start && current_time < *end {
                 indicator.add_css_class("playing");
+                indicator.set_icon_name(Some("media-playback-start-symbolic"));
+                indicator.update_property(&[gtk::accessible::Property::Label("Now playing")]);
                 row.add_css_class("chapter-row-playing");
             } else {
                 indicator.add_css_class("unplayed");
+                indicator.set_icon_name(Some("media-playback-start-symbolic"));
+                indicator.update_property(&[gtk::accessible::Property::Label("Not played yet")]);
             }
         }
     }
@@ -2120,7 +2131,8 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
         play_btn.add_css_class("circular");
         play_btn.add_css_class("suggested-action");
         play_btn.add_css_class("np-play-btn");
-        play_btn.set_size_request(72, 72);
+        play_btn.add_css_class("primary-play-btn");
+        play_btn.update_property(&[gtk::accessible::Property::Label("Play / Pause")]);
         let win = self.clone();
         play_btn.connect_clicked(move |_| win.toggle_play_pause());
         main_controls.append(&play_btn);
@@ -2301,13 +2313,15 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             let prefix_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             prefix_box.set_valign(gtk::Align::Center);
 
-            let indicator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            indicator.add_css_class("chapter-indicator");
+            let indicator = gtk::Image::from_icon_name("media-playback-start-symbolic");
+            indicator.add_css_class("chapter-status");
+            indicator.set_pixel_size(16);
             indicator.set_valign(gtk::Align::Center);
             indicator.set_halign(gtk::Align::Center);
 
             if is_finished || listen_pos >= end {
                 indicator.add_css_class("completed");
+                indicator.set_icon_name(Some("object-select-symbolic"));
             } else if listen_pos >= start && listen_pos < end {
                 indicator.add_css_class("playing");
                 row.add_css_class("chapter-row-playing");
@@ -2377,11 +2391,9 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
             .now-playing-header > windowhandle {{ background-color: transparent; }} \
             .chapter-row-playing {{ \
                 background-color: rgba({r}, {g}, {b}, 0.35); \
-                border-left: 3px solid #{r:02x}{g:02x}{b:02x}; \
             }} \
-            .chapter-indicator.playing {{ \
-                background-color: #{r:02x}{g:02x}{b:02x}; \
-                box-shadow: 0 0 0 4px rgba({r}, {g}, {b}, 0.25); \
+            .chapter-status.playing {{ \
+                color: #{r:02x}{g:02x}{b:02x}; \
             }}",
             r = dr,
             g = dg,
@@ -2941,6 +2953,7 @@ If this is a Flatpak build, ensure org.freedesktop.secrets is allowed. Original 
         clamp.set_maximum_size(400);
 
         let main_box = gtk::Box::new(gtk::Orientation::Vertical, 20);
+        main_box.add_css_class("card");
         main_box.add_css_class("login-surface");
         main_box.set_valign(gtk::Align::Center);
         main_box.set_margin_start(24);
@@ -3409,57 +3422,41 @@ the session may expire and require signing in again"
         sort_btn.set_tooltip_text(Some("Sort All Books"));
         sort_btn.add_css_class("flat");
 
-        let sort_popover = gtk::Popover::new();
-        let sort_box = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        sort_box.set_margin_top(8);
-        sort_box.set_margin_bottom(8);
-        sort_box.set_margin_start(8);
-        sort_box.set_margin_end(8);
+        // Stateful window action backing a proper radio menu: the menu
+        // itself shows which sort mode is active (check mark), following
+        // the user's current state after every activation.
+        let initial_sort = self.imp().library_sort_mode.get().key();
+        let sort_action = gio::ActionEntry::builder("sort")
+            .parameter_type(Some(glib::VariantTy::STRING))
+            .state(glib::Variant::from(initial_sort))
+            .activate(move |win: &Self, action: &gio::SimpleAction, param: Option<&glib::Variant>| {
+                let Some(key) = param.and_then(|p| p.get::<String>()) else {
+                    return;
+                };
+                let Some(mode) = LibrarySortMode::from_key(&key) else {
+                    return;
+                };
+                action.set_state(&glib::Variant::from(key.as_str()));
+                win.imp().library_sort_mode.set(mode);
+                win.render_library();
+                win.render_continue_listening();
+            })
+            .build();
+        self.add_action_entries([sort_action]);
 
-        let sort_new_btn = gtk::Button::with_label("Newly Added");
-        sort_new_btn.add_css_class("flat");
-        let win = self.clone();
-        sort_new_btn.connect_clicked(move |_| {
-            win.imp().library_sort_mode.set(LibrarySortMode::NewlyAdded);
-            win.render_library();
-            win.render_continue_listening();
-        });
-        sort_box.append(&sort_new_btn);
-
-        let sort_author_btn = gtk::Button::with_label("Author (A-Z)");
-        sort_author_btn.add_css_class("flat");
-        let win = self.clone();
-        sort_author_btn.connect_clicked(move |_| {
-            win.imp().library_sort_mode.set(LibrarySortMode::AuthorAsc);
-            win.render_library();
-            win.render_continue_listening();
-        });
-        sort_box.append(&sort_author_btn);
-
-        let sort_title_btn = gtk::Button::with_label("Title (A-Z)");
-        sort_title_btn.add_css_class("flat");
-        let win = self.clone();
-        sort_title_btn.connect_clicked(move |_| {
-            win.imp().library_sort_mode.set(LibrarySortMode::TitleAsc);
-            win.render_library();
-            win.render_continue_listening();
-        });
-        sort_box.append(&sort_title_btn);
-
-        let sort_played_btn = gtk::Button::with_label("Recently Played");
-        sort_played_btn.add_css_class("flat");
-        let win = self.clone();
-        sort_played_btn.connect_clicked(move |_| {
-            win.imp()
-                .library_sort_mode
-                .set(LibrarySortMode::RecentlyPlayed);
-            win.render_library();
-            win.render_continue_listening();
-        });
-        sort_box.append(&sort_played_btn);
-
-        sort_popover.set_child(Some(&sort_box));
-        sort_btn.set_popover(Some(&sort_popover));
+        let sort_menu = gio::Menu::new();
+        for (label, key) in [
+            ("Newly Added", "newly-added"),
+            ("Author (A-Z)", "author"),
+            ("Title (A-Z)", "title"),
+            ("Recently Played", "recently-played"),
+        ] {
+            sort_menu.append(
+                Some(label),
+                Some(&format!("win.sort('{}')", key)),
+            );
+        }
+        sort_btn.set_menu_model(Some(&sort_menu));
 
         // Search: a toggle button in the header that reveals a SearchBar below.
         let search_btn = gtk::ToggleButton::new();
@@ -3678,10 +3675,11 @@ the session may expire and require signing in again"
         skeleton_flow.set_homogeneous(true);
         skeleton_flow.set_selection_mode(gtk::SelectionMode::None);
         for _ in 0..12 {
+            // No fixed card width: the homogeneous FlowBox sizes the
+            // columns, matching how real book cards are laid out.
             let card = gtk::Box::new(gtk::Orientation::Vertical, 8);
-            card.set_width_request(160);
             let cover = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            cover.set_size_request(160, 160);
+            cover.set_size_request(-1, 160);
             cover.add_css_class("skeleton");
             cover.add_css_class("skeleton-cover");
             let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -4031,9 +4029,11 @@ the session may expire and require signing in again"
         }
     }
 
+    // lookup_color on StyleContext is deprecated since GTK 4.10 but remains
+    // the available way to resolve @accent_color at draw time here.
+    #[allow(deprecated)]
     fn create_book_card(&self, item: &LibraryItem) -> gtk::Widget {
         let card_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        card_box.add_css_class("book-card");
         card_box.set_width_request(160);
         card_box.set_halign(gtk::Align::Center);
 
@@ -4045,9 +4045,16 @@ the session may expire and require signing in again"
         cover_frame.set_overflow(gtk::Overflow::Hidden);
 
         let cover_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        cover_box.set_size_request(160, 160);
+        cover_box.add_css_class("cover-placeholder");
         let cover_image = gtk::Image::from_icon_name("audio-x-generic-symbolic");
-        cover_image.set_pixel_size(160);
-        cover_image.set_size_request(160, 160);
+        // Small centered glyph on a subtle placeholder surface while the
+        // cover loads, instead of a giant dim icon filling the whole card.
+        cover_image.set_pixel_size(64);
+        cover_image.set_halign(gtk::Align::Center);
+        cover_image.set_valign(gtk::Align::Center);
+        cover_image.set_hexpand(true);
+        cover_image.set_vexpand(true);
         cover_image.add_css_class("dim-label");
         cover_box.append(&cover_image);
 
@@ -4076,15 +4083,25 @@ the session may expire and require signing in again"
             progress.set_hexpand(true);
             progress.set_valign(gtk::Align::End);
             progress.set_halign(gtk::Align::Fill);
-            progress.set_draw_func(move |_, cr, width, height| {
+            progress.set_draw_func(move |area, cr, width, height| {
                 let w = width as f64;
                 let h = height as f64;
                 // Translucent track for contrast over any cover
                 cr.set_source_rgba(0.0, 0.0, 0.0, 0.55);
                 cr.rectangle(0.0, 0.0, w, h);
                 let _ = cr.fill();
-                // Accent fill
-                cr.set_source_rgba(0.21, 0.56, 1.0, 1.0);
+                // Theme accent fill (respects the user's accent color and
+                // light/dark variant instead of a hardcoded blue).
+                let accent = area
+                    .style_context()
+                    .lookup_color("accent_color")
+                    .unwrap_or_else(|| gtk::gdk::RGBA::new(0.21, 0.56, 1.0, 1.0));
+                cr.set_source_rgba(
+                    accent.red() as f64,
+                    accent.green() as f64,
+                    accent.blue() as f64,
+                    1.0,
+                );
                 cr.rectangle(0.0, 0.0, w * frac, h);
                 let _ = cr.fill();
             });
@@ -4112,16 +4129,13 @@ the session may expire and require signing in again"
         hover_play.add_css_class("cover-play-btn");
         hover_play.set_halign(gtk::Align::Center);
         hover_play.set_valign(gtk::Align::Center);
-        hover_play.set_opacity(0.0);
         hover_play.set_size_request(48, 48);
+        hover_play.set_tooltip_text(Some("Play"));
+        // Visibility is handled in CSS: shown on parent hover and on
+        // :focus-within, so keyboard users can see the focused button.
+        // (The title is only known below, so the accessible label is set
+        // where title/author are in scope.)
         cover_overlay.add_overlay(&hover_play);
-
-        let motion = gtk::EventControllerMotion::new();
-        let btn = hover_play.clone();
-        motion.connect_enter(move |_, _, _| btn.set_opacity(1.0));
-        let btn = hover_play.clone();
-        motion.connect_leave(move |_| btn.set_opacity(0.0));
-        cover_overlay.add_controller(motion);
 
         let item_id_hover = item.id.clone();
         let win_hover = self.clone();
@@ -4143,6 +4157,11 @@ the session may expire and require signing in again"
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title_label.set_max_width_chars(20);
         title_label.set_lines(2);
+        // Reserve two lines even for one-line titles so author/duration
+        // stay aligned across a grid row. (GtkLabel has no height-chars
+        // setter in GTK4; two heading lines are ~42px at default font.)
+        title_label.set_height_request(42);
+        title_label.set_yalign(0.0);
         title_label.set_wrap(true);
         title_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         title_label.add_css_class("heading");
@@ -4164,29 +4183,48 @@ the session may expire and require signing in again"
         author_label.set_halign(gtk::Align::Start);
         card_box.append(&author_label);
 
-        if let Some(duration) = item.media.as_ref().and_then(|m| m.duration) {
-            let hours = (duration / 3600.0) as u32;
-            let mins = ((duration % 3600.0) / 60.0) as u32;
-            let dur_text = if hours > 0 {
-                format!("{} h {} min", hours, mins)
-            } else {
-                format!("{} min", mins)
-            };
-            let dur_label = gtk::Label::new(Some(&dur_text));
-            dur_label.add_css_class("dim-label");
-            dur_label.add_css_class("caption");
-            dur_label.set_halign(gtk::Align::Start);
-            card_box.append(&dur_label);
-        }
+        // Always append the duration label (empty when unknown) so card
+        // bottoms line up within a row.
+        let dur_text = match item.media.as_ref().and_then(|m| m.duration) {
+            Some(duration) => {
+                let hours = (duration / 3600.0) as u32;
+                let mins = ((duration % 3600.0) / 60.0) as u32;
+                if hours > 0 {
+                    format!("{} h {} min", hours, mins)
+                } else {
+                    format!("{} min", mins)
+                }
+            }
+            None => String::new(),
+        };
+        let dur_label = gtk::Label::new(Some(&dur_text));
+        dur_label.add_css_class("dim-label");
+        dur_label.add_css_class("caption");
+        dur_label.set_halign(gtk::Align::Start);
+        card_box.append(&dur_label);
 
-        let gesture = gtk::GestureClick::new();
+        hover_play.update_property(&[gtk::accessible::Property::Label(&format!(
+            "Play {} by {}",
+            title, author
+        ))]);
+
+        // The card itself is a real button: keyboard-focusable, announced
+        // with title/author, and activatable with Space/Enter. The inner
+        // cover play button additionally starts playback directly.
+        let card_button = gtk::Button::new();
+        card_button.add_css_class("card");
+        card_button.add_css_class("book-card");
+        card_button.set_child(Some(&card_box));
+        card_button.set_halign(gtk::Align::Center);
+        card_button.update_property(&[gtk::accessible::Property::Label(&format!(
+            "{} by {}. Open book details",
+            title, author
+        ))]);
         let item_id = item.id.clone();
         let win = self.clone();
-        gesture.connect_released(move |_, _, _, _| {
+        card_button.connect_clicked(move |_| {
             win.open_audiobook_detail(&item_id);
         });
-        card_box.add_controller(gesture);
-        card_box.set_cursor_from_name(Some("pointer"));
 
         // Load cover
         let client = self.imp().client.clone();
@@ -4208,13 +4246,16 @@ the session may expire and require signing in again"
                 {
                     let texture = gtk::gdk::Texture::for_pixbuf(&pixbuf);
                     img.set_paintable(Some(&texture));
-                    img.set_size_request(160, -1);
+                    // Keep the fixed 160px placeholder allocation so the
+                    // card (and its grid row) does not jump when a cover
+                    // with a different aspect ratio loads.
+                    img.set_pixel_size(160);
                     img.remove_css_class("dim-label");
                 }
             }
         });
 
-        card_box.upcast()
+        card_button.upcast()
     }
 
     // ─── DETAIL PAGE ───────────────────────────────────────────────────────
@@ -4472,8 +4513,8 @@ the session may expire and require signing in again"
         play_button.add_css_class("suggested-action");
         play_button.add_css_class("circular");
         play_button.add_css_class("detail-play-btn");
-        play_button.set_size_request(64, 64);
         play_button.set_valign(gtk::Align::Center);
+        play_button.update_property(&[gtk::accessible::Property::Label("Play / Pause")]);
         *imp.detail_play_btn.borrow_mut() = Some(play_button.clone());
 
         let item_id = item.id.clone();
@@ -4660,13 +4701,15 @@ the session may expire and require signing in again"
                     let prefix_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
                     prefix_box.set_valign(gtk::Align::Center);
 
-                    let indicator = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                    indicator.add_css_class("chapter-indicator");
+                    let indicator = gtk::Image::from_icon_name("media-playback-start-symbolic");
+                    indicator.add_css_class("chapter-status");
+                    indicator.set_pixel_size(16);
                     indicator.set_valign(gtk::Align::Center);
                     indicator.set_halign(gtk::Align::Center);
 
                     if is_finished || listen_pos >= end {
                         indicator.add_css_class("completed");
+                        indicator.set_icon_name(Some("object-select-symbolic"));
                     } else if listen_pos >= start && listen_pos < end {
                         indicator.add_css_class("playing");
                         row.add_css_class("chapter-row-playing");

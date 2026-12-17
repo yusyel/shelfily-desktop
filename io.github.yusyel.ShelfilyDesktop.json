@@ -44,9 +44,8 @@
             "buildsystem" : "meson",
             "sources" : [
                 {
-                    "type" : "git",
-                    "url" : "https://github.com/yusyel/shelfily-desktop.git",
-                    "tag" : "v0.1.0"
+                    "type" : "dir",
+                    "path" : "."
                 }
             ]
         }
